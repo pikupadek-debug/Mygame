@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CS Mobile с Меню и Настройками</title>
+<style>
+  body { margin:0; background:#111; color:#eee; font-family:sans-serif; }
+  #menu, #gameContainer, #settings {
+    position: absolute; top:0; left:0; width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  #menu { background: #222; }
+  #settings { background: #333; display: none; color: #eee; padding: 20px; }
+  button {
+    background: #444; border:none; color:#eee; padding: 15px 30px; margin:10px;
+    font-size: 18px; border-radius: 8px; cursor: pointer;
+    transition: background-color 0.3s;
+  }
+  button:hover {
+    background: #666;
+  }
+  canvas { display: none; background:#d2b48c; }
+  #info {
+    position: fixed; top: 10px; left: 10px; font-weight: bold; color:#000;
+  }
+  .tab-buttons {
+    margin-bottom: 15px;
+  }
+  .tab-buttons button {
+    padding: 10px 15px;
+    font-size: 16px;
+    margin-right: 8px;
+    background: #555;
+    border-radius: 5px;
+  }
+  .tab-buttons button.active {
+    background: #ffeb3b;
+    color: #000;
+    font-weight: bold;
+  }
+  .tab-content {
+    color: #eee;
+  }
+  label {
+    display: block;
+    margin: 8px 0;
+  }
+  input[type=radio] {
+    margin-right: 8px;
+  }
+</style>
+</head>
+<body>
+
+<!-- Главное меню -->
+<div id="menu">
+  <h1>CS Mobile</h1>
+  <button id="startBtn">Начать игру</button>
+  <button id="rulesBtn">Правила</button>
+  <button id="settingsBtn">Настройки</button>
+  <button id="exitBtn">Выход</button>
+</div>
+
+<!-- Настройки -->
+<div id="settings">
+  <h2>Настройки</h2>
+  <div class="tab-buttons">
+    <button class="tab-btn active" data-tab="graphics">Графика</button>
+    <button class="tab-btn" data-tab="controls">Управление</button>
+    <button class="tab-btn" data-tab="sound">Звук</button>
+  </div>
+  <div id="graphics" class="tab-content">
+    <label><input type="radio" name="graphics" value="high" checked> Высокое</label>
+    <label><input type="radio" name="graphics" value="medium"> Среднее</label>
+    <label><input type="radio" name="graphics" value="low"> Низкое</label>
+  </div>
+  <div id="controls" class="tab-content" style="display:none;">
+    <label><input type="radio" name="controls" value="buttons" checked> Кнопки</label>
+    <label><input type="radio" name="controls" value="swipe"> Свайпы</label>
+  </div>
+  <div id="sound" class="tab-content" style="display:none;">
+    <label><input type="checkbox" id="soundToggle" checked> Звук включён</label>
+  </div>
+  <button id="backBtn">Назад в меню</button>
+</div>
+
+<!-- Игровая часть -->
+<div id="gameContainer" style="display:none;">
+  <div id="info"></div>
+  <canvas id="game"></canvas>
+  <div id="ui" style="position: fixed; bottom: 5px; width: 100%; display: flex; justify-content: center; gap: 5px; flex-wrap: wrap;">
+    <button onclick="move(0,-1)">⬆️</button>
+    <button onclick="move(-1,0)">⬅️</button>
+    <button onclick="shoot()">🔫</button>
+    <button onclick="plantBomb()">💣</button>
+    <button onclick="toggleShop()">🛒</button>
+    <button onclick="move(1,0)">➡️</button>
+    <button onclick="move(0,1)">⬇️</button>
+  </div>
+</div>
+
+<script>
+const menu = document.getElementById("menu");
+const settings = document.getElementById("settings");
+const gameContainer = document.getElementById("gameContainer");
+const info = document.getElementById("info");
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+// Настройки по умолчанию
+let settingsData = {
+  graphics: "high",
+  controls: "buttons",
+  sound: true
+};
+
+// Игровые переменные
+let player = { x:100, y:canvas.height/2, hp:100, money:800, weapon:0 };
+const weapons = [
+  { name:"Glock", dmg:12, range:120, price:0 },
+  { name:"AK-47", dmg:25, range:160, price:2700 },
+  { name:"AWP", dmg:80, range:300, price:4750 }
+];
+let bombPlanted = false;
+let bombTimer = 0;
+const siteA = { x:canvas.width-220, y:80, w:120, h:120 };
+const siteB = { x:canvas.width-220, y:canvas.height-200, w:120, h:120 };
+let bots = [];
+
+function spawnBots(){
+  bots = [];
+  let count = 6;
+  if(settingsData.graphics === "medium") count = 4;
+  else if(settingsData.graphics === "low") count = 2;
+  for(let i=0; i<count; i++){
+    let yPos = settingsData.graphics === "low" ? canvas.height/2 : 100 + i*60;
+    bots.push({ x:canvas.width-80, y:yPos, hp:60 });
+  }
+}
+
+spawnBots();
+
+// Звук
+const shootSound = new Audio("https://cdn.pixabay.com/download/audio/2022/03/15/audio_7b5c9d2d9a.mp3");
+
+// Управление свайпами (если выбрано)
+let touchStartX = null;
+let touchStartY = null;
+
+function move(dx,dy){
+  player.x += dx*18;
+  player.y += dy*18;
+}
+
+function shoot(){
+  if(!settingsData.sound) return;
+  shootSound.currentTime = 0;
+  shootSound.play();
+
+  const w = weapons[player.weapon];
+  bots.forEach(b=>{
+    let d = Math.hypot(player.x-b.x,player.y-b.y);
+    if(d < w.range) b.hp -= w.dmg;
+  });
+  bots = bots.filter(b=>{
+    if(b.hp<=0) player.money += 300;
+    return b.hp>0;
+  });
+}
+
+function toggleShop(){
+  const shop = document.getElementById("shop");
+  if(shop){
+    shop.style.display = shop.style.display=="none" ? "block" : "none";
+  }
+}
+
+function plantBomb(){
+  if(bombPlanted) return;
+  [siteA,siteB].forEach(s=>{
+    if(player.x>s.x && player.x<s.x+s.w && player.y>s.y && player.y<s.y+s.h){
+      bombPlanted = s;
+      bombTimer = 360;
+    }
+  });
+}
+
+function drawSite(s,l){
+  ctx.fillStyle="#ffeb3b";
+  ctx.fillRect(s.x,s.y,s.w,s.h);
+  ctx.fillStyle="#000";
+  ctx.fillText(l,s.x+50,s.y+70);
+}
+
+function update(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#d2b48c";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  drawSite(siteA,"A");
+  drawSite(siteB,"B");
+
+  ctx.fillStyle="orange";
+  ctx.fillRect(player.x-10,player.y-10,20,20);
+
+  ctx.fillStyle="blue";
+  bots.forEach(b=>{
+    let dx=player.x-b.x, dy=player.y-b.y;
+    let d=Math.hypot(dx,dy);
+    if(d>30){ b.x+=dx/d; b.y+=dy/d; }
+    else player.hp-=0.4;
+    ctx.fillRect(b.x-10,b.y-10,20,20);
+  });
+
+  if(bombPlanted){
+    bombTimer--;
+    ctx.fillStyle="black";
+    ctx.fillRect(bombPlanted.x+50,bombPlanted.y+50,20,20);
+    if(bombTimer<=0){
+      alert("💥 БОМБА ВЗОРВАЛАСЬ — T WIN");
+      location.reload();
+    }
+  }
+
+  info.innerText = `HP:${Math.floor(player.hp)} | $${player.money} | ${weapons[player.weapon].name} | CT:${bots.length}`;
+
+  if(player.hp>0) requestAnimationFrame(update);
+  else {
+    alert("CT WIN");
+    location.reload();
+  }
+}
+
+// Меню и настройки кнопки
+document.getElementById("startBtn").onclick = () => {
+  menu.style.display = "none";
+  gameContainer.style.display = "flex";
+  spawnBots();
+  update();
+};
+
+document.getElementById("rulesBtn").onclick = () => {
+  alert(`Правила:
+- Используй кнопки или свайпы для движения
+- Цель: посадить бомбу и защитить её
+- Боты пытаются тебя убить`);
+};
+
+document.getElementById("exitBtn").onclick = () => {
+  if(confirm("Выйти из игры?")) {
+    window.close();
+  }
+};
+
+document.getElementById("settingsBtn").onclick = () => {
+  menu.style.display = "none";
+  settings.style.display = "flex";
+};
+
+// Вкладки настроек
+const tabButtons = document.querySelectorAll(".tab-btn");
+const tabContents = document.querySelectorAll(".tab-content");
+
+tabButtons.forEach(btn => {
+  btn.onclick = () => {
+    tabButtons.forEach(b => b.classList.remove("active"));
+    tabContents.forEach(c => c.style.display = "none");
+    btn.classList.add("active");
+    document.getElementById(btn.dataset.tab).style.display = "block";
+  };
+});
+
+// Назад из настроек в меню
+document.getElementById("backBtn").onclick = () => {
+  settings.style.display = "none";
+  menu.style.display = "flex";
+
+  // Сохраняем настройки
+  const graphicsChoice = document.querySelector('input[name="graphics"]:checked').value;
+  const controlsChoice = document.querySelector('input[name="controls"]:checked').value;
+  const soundChoice = document.getElementById("soundToggle").checked;
+
+  settingsData.graphics = graphicsChoice;
+  settingsData.controls = controlsChoice;
+  settingsData.sound = soundChoice;
+
+  // Перезапускаем ботов в зависимости от графики
+  spawnBots();
+
+  // Если управление свайпами выбрано, добавляем слушатели касаний
+  if(settingsData.controls === "swipe"){
+    canvas.style.touchAction = "none";
+    canvas.addEventListener("touchstart", touchStartHandler, {passive:false});
+    canvas.addEventListener("touchend", touchEndHandler, {passive:false});
+  } else {
+    canvas.style.touchAction = "";
+    canvas.removeEventListener("touchstart", touchStartHandler);
+    canvas.removeEventListener("touchend", touchEndHandler);
+  }
+};
+
+// Свайпы — обработчики
+function touchStartHandler(e){
+  e.preventDefault();
+  const t = e.changedTouches[0];
+  touchStartX = t.clientX;
+  touchStartY = t.clientY;
+}
+function touchEndHandler(e){
+  e.preventDefault();
+  const t = e.changedTouches[0];
+  const dx = t.clientX - touchStartX;
+  const dy = t.clientY - touchStartY;
+
+  if(Math.abs(dx) > Math.abs(dy)){
+    if(dx > 30) move(1,0);
+    else if(dx < -30) move(-1,0);
+  } else {
+    if(dy > 30) move(0,1);
+    else if(dy < -30) move(0,-1);
+  }
+}
+
+// Стартовые слушатели свайпов (если в настройках выбран такой режим)
+if(settingsData.controls === "swipe"){
+  canvas.style.touchAction = "none";
+  canvas.addEventListener("touchstart", touchStartHandler, {passive:false});
+  canvas.addEventListener("touchend", touchEndHandler, {passive:false});
+}
+
+</script>
+
+</body>
+</html>
